@@ -127,7 +127,7 @@ svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width:
 .segment button { flex: 1; padding: 8px; border-radius: 9px; font-size: 14px; font-weight: 600; color: var(--muted); }
 .segment button.on { background: var(--panel); color: var(--text); box-shadow: var(--shadow); }
 
-.room-list { list-style: none; margin: 0; padding: 6px 12px calc(96px + env(safe-area-inset-bottom)); overflow-y: auto; flex: 1; display: grid; gap: 8px; align-content: start; }
+.room-list { list-style: none; margin: 0; padding: 6px 12px 20px; display: grid; gap: 8px; align-content: start; }
 .room-list li > button.room-card {
   width: 100%; text-align: left; display: grid; grid-template-columns: 44px 1fr; gap: 12px; align-items: center;
   padding: 12px; border-radius: 16px; background: var(--panel); border: 1px solid var(--line); transition: transform .1s, background .15s;
@@ -271,4 +271,107 @@ dialog::backdrop { background: rgba(10, 10, 20, .5); backdrop-filter: blur(2px);
   .sheet-grip { display: block; width: 40px; height: 5px; border-radius: 3px; background: var(--line); margin: -8px auto 0; }
 }
 @keyframes sheet-up { from { transform: translateY(40px); opacity: 0; } to { transform: none; opacity: 1; } }
+
+/* ---------- 메인: 스크롤 영역 + 아래 빠른 요청 ---------- */
+.rooms-scroll { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
+.quick {
+  display: flex; gap: 8px; align-items: flex-end; padding: 10px 12px calc(10px + env(safe-area-inset-bottom));
+  border-top: 1px solid var(--line); background: color-mix(in srgb, var(--panel) 92%, transparent);
+  backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px);
+}
+.quick .icon-btn { width: 46px; height: 46px; border-radius: 50%; }
+.quick textarea { min-height: 46px; max-height: 140px; border-radius: 23px; padding: 11px 16px; background: var(--sunken); border-color: transparent; }
+
+/* ---------- 비서들 무대 ---------- */
+.stage {
+  position: relative; margin: 6px 14px 10px; padding: 14px 6px 12px; border-radius: 24px; overflow: hidden;
+  background:
+    radial-gradient(90% 70% at 15% 0%, #ffe2cf 0%, transparent 60%),
+    radial-gradient(90% 70% at 85% 0%, #e7dcff 0%, transparent 60%),
+    linear-gradient(180deg, #fff8f1 0%, #f3f6ff 70%, #e8f4e6 100%);
+  border: 1px solid var(--line);
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) .stage {
+    background:
+      radial-gradient(90% 70% at 15% 0%, #3a2418 0%, transparent 60%),
+      radial-gradient(90% 70% at 85% 0%, #2a2150 0%, transparent 60%),
+      linear-gradient(180deg, #1b1a24 0%, #171c28 70%, #142118 100%);
+  }
+}
+:root[data-theme="dark"] .stage {
+  background: radial-gradient(90% 70% at 15% 0%, #3a2418 0%, transparent 60%), radial-gradient(90% 70% at 85% 0%, #2a2150 0%, transparent 60%), linear-gradient(180deg, #1b1a24 0%, #171c28 70%, #142118 100%);
+}
+.stage::after { /* 바닥 */
+  content: ""; position: absolute; left: 0; right: 0; bottom: 0; height: 34px;
+  background: color-mix(in srgb, var(--pickle) 16%, transparent); border-top: 1px dashed color-mix(in srgb, var(--pickle) 35%, transparent);
+}
+.stage-sky i { position: absolute; width: 6px; height: 6px; border-radius: 50%; background: #ffd36b; opacity: .7; animation: twinkle 3s ease-in-out infinite; }
+.stage-sky i:nth-child(1) { left: 12%; top: 14%; }
+.stage-sky i:nth-child(2) { left: 52%; top: 8%; animation-delay: 1s; background: #c4b5fd; }
+.stage-sky i:nth-child(3) { left: 86%; top: 18%; animation-delay: 2s; background: #9be3a8; }
+
+.team { position: relative; z-index: 1; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 4px; }
+.char {
+  position: relative; display: grid; justify-items: center; gap: 1px; padding: 34px 2px 0; border-radius: 16px; text-align: center;
+}
+.char:active { transform: scale(.96); }
+.char .figure { position: relative; width: 76px; height: 76px; }
+.char .figure > svg:first-child { width: 76px; height: 76px; overflow: visible; transform-origin: 50% 100%; }
+.char .prop { position: absolute; width: 50px; height: 25px; left: 50%; bottom: -2px; transform: translateX(-50%); }
+.char strong { font-size: 14px; margin-top: 6px; }
+.char small { font-size: 11.5px; color: var(--muted); font-weight: 600; white-space: nowrap; }
+.ch-클로드 strong { color: var(--claude); }
+.ch-뮤즈 strong { color: var(--muse); }
+.ch-피클 strong { color: var(--pickle); }
+
+/* 말풍선: 지금 하는 일 */
+.char .think {
+  position: absolute; top: 0; left: 50%; transform: translateX(-50%); max-width: 104%; width: max-content;
+  padding: 4px 9px; border-radius: 12px; background: var(--panel); border: 1px solid var(--line); box-shadow: var(--shadow);
+  font-size: 11.5px; font-weight: 600; color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.char .think::after {
+  content: ""; position: absolute; left: 50%; bottom: -5px; width: 8px; height: 8px; background: var(--panel);
+  border-right: 1px solid var(--line); border-bottom: 1px solid var(--line); transform: translateX(-50%) rotate(45deg);
+}
+.char .mark {
+  position: absolute; top: 30px; right: 14%; width: 22px; height: 22px; border-radius: 50%; display: grid; place-items: center;
+  background: var(--warn); color: #fff; font-weight: 800; font-size: 13px; animation: pop 1s ease-in-out infinite;
+}
+.char .zz { position: absolute; top: 18px; right: 22%; font-weight: 800; color: var(--muted); font-size: 12px; }
+.char .zz, .char .zz b, .char .zz i { animation: zz 2.4s ease-in-out infinite; display: inline-block; font-style: normal; }
+.char .zz b { font-size: 14px; animation-delay: .4s; }
+.char .zz i { font-size: 16px; animation-delay: .8s; }
+
+/* 움직임 */
+.char.busy .figure > svg:first-child { animation: bob .38s ease-in-out infinite alternate; }
+.char.busy .claw-l { transform-origin: 22px 58px; animation: snip .3s ease-in-out infinite alternate; }
+.char.busy .claw-r { transform-origin: 78px 58px; animation: snip-r .3s ease-in-out infinite alternate; }
+.char.busy .arm-l { transform-origin: 29px 62px; animation: wave .25s ease-in-out infinite alternate; }
+.char.busy .arm-r { transform-origin: 71px 62px; animation: wave-r .25s ease-in-out infinite alternate; animation-delay: .12s; }
+.char.busy .ear-l { transform-origin: 38px 44px; animation: ear .45s ease-in-out infinite alternate; }
+.char.busy .ear-r { transform-origin: 62px 44px; animation: ear-r .45s ease-in-out infinite alternate; }
+.char.busy .prop rect:nth-of-type(2) { animation: screen .6s steps(2) infinite; }
+.char.wait .figure > svg:first-child { animation: hop 1.4s ease-in-out infinite; }
+.char.ready .figure > svg:first-child { animation: sway 2s ease-in-out infinite; }
+.char.idle .figure > svg:first-child { animation: breathe 3.2s ease-in-out infinite; }
+.char.idle .figure > svg:first-child circle[r="3.2"], .char.idle .pupil { transform-box: fill-box; transform-origin: center; animation: blink 4s infinite; }
+
+@keyframes bob { from { transform: translateY(0) rotate(-2deg); } to { transform: translateY(-5px) rotate(2deg); } }
+@keyframes snip { from { transform: rotate(0); } to { transform: rotate(-16deg); } }
+@keyframes snip-r { from { transform: rotate(0); } to { transform: rotate(16deg); } }
+@keyframes wave { from { transform: rotate(0); } to { transform: rotate(-28deg); } }
+@keyframes wave-r { from { transform: rotate(0); } to { transform: rotate(28deg); } }
+@keyframes ear { from { transform: rotate(-4deg); } to { transform: rotate(-14deg); } }
+@keyframes ear-r { from { transform: rotate(4deg); } to { transform: rotate(14deg); } }
+@keyframes screen { 50% { fill: #c7f0d2; } }
+@keyframes hop { 0%, 60%, 100% { transform: translateY(0); } 30% { transform: translateY(-9px); } }
+@keyframes sway { 0%, 100% { transform: rotate(-3deg); } 50% { transform: rotate(3deg); } }
+@keyframes breathe { 0%, 100% { transform: scale(1, 1); } 50% { transform: scale(1.03, .97); } }
+@keyframes blink { 0%, 92%, 100% { transform: scaleY(1); } 95% { transform: scaleY(.1); } }
+@keyframes pop { 0%, 100% { transform: scale(1); } 50% { transform: scale(1.15); } }
+@keyframes zz { 0% { opacity: 0; transform: translate(0, 4px); } 40% { opacity: 1; } 100% { opacity: 0; transform: translate(6px, -10px); } }
+@keyframes twinkle { 0%, 100% { opacity: .25; transform: scale(.8); } 50% { opacity: .9; transform: scale(1.2); } }
+
 @media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } }

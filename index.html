@@ -40,31 +40,45 @@
   <!-- 본 화면 -->
   <div id="app" class="app" hidden>
     <aside class="rooms">
-      <header class="list-head">
-        <div>
-          <p class="eyebrow" id="today"></p>
-          <h1>비서실</h1>
+      <div class="rooms-scroll" id="rooms-scroll">
+        <header class="list-head">
+          <div>
+            <p class="eyebrow" id="today"></p>
+            <h1>비서실</h1>
+          </div>
+          <button id="btn-logout" class="icon-btn" type="button" aria-label="나가기" title="나가기">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 4h3a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-3M10 17l5-5-5-5M15 12H4"/></svg>
+          </button>
+        </header>
+
+        <section class="stage" aria-label="비서들 지금 모습">
+          <div class="stage-sky" aria-hidden="true"><i></i><i></i><i></i></div>
+          <div class="team" id="team"></div>
+        </section>
+
+        <nav class="filters" aria-label="담당 필터">
+          <button type="button" data-filter="" class="chip on">전체</button>
+          <button type="button" data-filter="클로드" class="chip c-클로드"><i></i>클로드</button>
+          <button type="button" data-filter="뮤즈" class="chip c-뮤즈"><i></i>뮤즈</button>
+          <button type="button" data-filter="피클" class="chip c-피클"><i></i>피클</button>
+          <button type="button" data-filter="승인필요" class="chip c-승인필요"><i></i>승인필요</button>
+        </nav>
+        <div class="segment" role="tablist">
+          <button type="button" data-state="open" class="on">진행 중</button>
+          <button type="button" data-state="closed">끝난 일</button>
         </div>
-        <button id="btn-logout" class="icon-btn" type="button" aria-label="나가기" title="나가기">
-          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 4h3a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-3M10 17l5-5-5-5M15 12H4"/></svg>
-        </button>
-      </header>
-      <nav class="filters" aria-label="담당 필터">
-        <button type="button" data-filter="" class="chip on">전체</button>
-        <button type="button" data-filter="클로드" class="chip c-클로드"><i></i>클로드</button>
-        <button type="button" data-filter="뮤즈" class="chip c-뮤즈"><i></i>뮤즈</button>
-        <button type="button" data-filter="피클" class="chip c-피클"><i></i>피클</button>
-        <button type="button" data-filter="승인필요" class="chip c-승인필요"><i></i>승인필요</button>
-      </nav>
-      <div class="segment" role="tablist">
-        <button type="button" data-state="open" class="on">진행 중</button>
-        <button type="button" data-state="closed">끝난 일</button>
+        <ul id="room-list" class="room-list" aria-live="polite"></ul>
       </div>
-      <ul id="room-list" class="room-list" aria-live="polite"></ul>
-      <button id="btn-new" class="fab" type="button">
-        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
-        새 요청
-      </button>
+
+      <form id="quick" class="quick">
+        <button id="btn-new" class="icon-btn" type="button" aria-label="자세히 쓰기" title="자세히 쓰기">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h10M4 18h7"/></svg>
+        </button>
+        <textarea id="q-text" rows="1" placeholder="뭐 부탁할까요?" aria-label="빠른 요청"></textarea>
+        <button type="submit" class="send" aria-label="요청 보내기">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5M5 12l7-7 7 7"/></svg>
+        </button>
+      </form>
     </aside>
 
     <main class="room" id="room">
