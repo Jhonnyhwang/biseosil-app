@@ -48,9 +48,11 @@
 - **나가기**를 누르면 저장된 토큰을 지웁니다.
 - 토큰은 `api.github.com`으로만 보냅니다(페이지의 Content-Security-Policy로 다른 곳 연결을 막음).
 
-### 인터넷에 올리려면
+### 휴대폰에서 쓰기 (GitHub Pages)
 
-이 저장소는 비공개라서 GitHub Pages는 유료 요금제에서만 켤 수 있습니다. 내 컴퓨터나 휴대폰에서 파일을 열어 쓰거나, 정적 호스팅(Cloudflare Pages, Netlify 등)에 세 파일을 올리면 됩니다. 어느 쪽이든 데이터와 토큰은 GitHub에만 오갑니다.
+이 저장소를 공개로 두고 GitHub Pages를 켜면 아래 주소로 열립니다. 공개되는 것은 화면 코드뿐이고, 업무 데이터는 비공개 저장소(`noye-biseosil`)에만 있습니다.
+
+https://jhonnyhwang.github.io/biseosil-app/
 
 ## 안전
 
