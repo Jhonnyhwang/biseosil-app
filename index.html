@@ -32,6 +32,7 @@
       <label>GitHub 토큰 <input id="f-token" type="password" required placeholder="github_pat_…" autocomplete="off" autocapitalize="off" spellcheck="false"></label>
       <p class="hint">Fine-grained 토큰을 이 저장소 하나에만, 권한은 <b>Issues: Read and write</b>만 주어 만드세요. 토큰은 이 기기와 GitHub 사이에서만 오갑니다.</p>
       <label class="check"><input id="f-remember" type="checkbox" checked> 이 기기에서 기억하기</label>
+      <p id="login-token-warn" class="warn-banner" hidden></p>
       <p id="login-error" class="error" hidden></p>
       <button type="submit" class="primary big">들어가기</button>
     </form>
@@ -46,14 +47,24 @@
             <p class="eyebrow" id="today"></p>
             <h1>비서실</h1>
           </div>
-          <button id="btn-logout" class="icon-btn" type="button" aria-label="나가기" title="나가기">
-            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 4h3a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-3M10 17l5-5-5-5M15 12H4"/></svg>
-          </button>
+          <div class="head-btns">
+            <button id="btn-new" class="new-btn" type="button">＋ 새 요청</button>
+            <button id="btn-logout" class="icon-btn" type="button" aria-label="나가기" title="나가기">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 4h3a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-3M10 17l5-5-5-5M15 12H4"/></svg>
+            </button>
+          </div>
         </header>
+
+        <div id="expiry-banner" class="warn-banner" hidden></div>
 
         <section class="stage" aria-label="비서들 지금 모습">
           <div class="stage-sky" aria-hidden="true"><i></i><i></i><i></i></div>
           <div class="team" id="team"></div>
+        </section>
+
+        <section class="presence" aria-label="연결 상태">
+          <h3>연결 상태</h3>
+          <ul id="presence-list"></ul>
         </section>
 
         <div class="segment" role="tablist">
@@ -68,6 +79,17 @@
           <button type="button" data-filter="피클" class="chip c-피클"><i></i>피클</button>
           <button type="button" data-filter="승인필요" class="chip c-승인필요"><i></i>승인필요</button>
         </nav>
+        <div class="search-row">
+          <input id="search" type="search" placeholder="제목·내용 검색" autocomplete="off" aria-label="제목·내용 검색">
+        </div>
+        <nav class="filters status-filters" id="status-filters" aria-label="상태 필터">
+          <button type="button" data-status="" class="chip on">전체</button>
+          <button type="button" data-status="대기" class="chip">대기</button>
+          <button type="button" data-status="진행중" class="chip">진행중</button>
+          <button type="button" data-status="승인필요" class="chip">승인필요</button>
+          <button type="button" data-status="완료" class="chip">완료</button>
+        </nav>
+        <p id="sync-line" class="sync-line" aria-live="off"></p>
         <ul id="room-list" class="room-list" aria-live="polite"></ul>
       </div>
 
@@ -118,6 +140,11 @@
         <div class="approve-bar" id="approve-bar" hidden>
           <span>클로드가 승인을 기다리고 있어요</span>
           <button id="btn-ok" type="button" class="approve">OK 승인</button>
+          <button id="btn-no" type="button" class="reject">거절</button>
+        </div>
+        <div id="quote-bar" class="quote-bar" hidden>
+          <span id="quote-text"></span>
+          <button id="quote-clear" type="button" aria-label="답장 취소">✕</button>
         </div>
         <form id="composer" class="composer">
           <textarea id="msg" rows="1" placeholder="메시지 보내기" title="Ctrl+Enter로 보내기" required></textarea>
@@ -129,6 +156,36 @@
     </main>
   </div>
 
+
+  <!-- 새 요청 -->
+  <dialog id="req-dialog">
+    <form id="req-form" class="card sheet">
+      <div class="sheet-grip"></div>
+      <h2>새 요청</h2>
+      <label>제목 <input id="r-title" required maxlength="80" placeholder="예: 칸쿤 여행 항공권 알아봐줘" autocomplete="off"></label>
+      <label>목적 <textarea id="r-purpose" rows="2" placeholder="왜 필요한지, 원하는 결과는?"></textarea></label>
+      <div class="row">
+        <label>기한 <input id="r-due" type="date"></label>
+        <label>예산 <input id="r-budget" placeholder="예: 100만원 이하" autocomplete="off"></label>
+      </div>
+      <label>우선순위
+        <select id="r-priority">
+          <option value="보통">보통</option>
+          <option value="높음">높음</option>
+          <option value="낮음">낮음</option>
+        </select>
+      </label>
+      <label>내용 <textarea id="r-body" rows="3" placeholder="자세히 적어 주세요"></textarea></label>
+      <label>첨부 링크 <input id="r-link" type="url" placeholder="https://… (사진·파일 링크)" autocomplete="off" autocapitalize="off" spellcheck="false"></label>
+      <label>파일 첨부 <input id="r-files" type="file" multiple></label>
+      <p id="r-files-list" class="hint"></p>
+      <p class="hint">파일은 이 토큰 권한으로는 저장소에 직접 올라가지 않아요. 사진·파일이 있으면 링크를 위 칸에 적어 주세요.</p>
+      <div class="row">
+        <button type="button" class="ghost big" id="req-cancel">취소</button>
+        <button type="submit" class="primary big">요청 올리기</button>
+      </div>
+    </form>
+  </dialog>
 
   <div id="toast" class="toast" role="status" hidden></div>
   <script src="chars.js"></script>

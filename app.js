@@ -30,10 +30,13 @@ const $ = (sel) => document.querySelector(sel);
 const state = {
   repo: '', token: '', viewer: null,
   tab: 'spaces', filter: '',
+  query: '', statusFilter: '',
   open: [], closed: [], closedLoaded: false,
   current: null, currentStamp: '',
   route: null, // 직접 고른 보낼 곳 (없으면 자동)
   timer: null, busy: false,
+  lastUpdated: 0, tokenExpiry: null, replyTo: null,
+  agentActivity: null, agentActivityAt: 0,
 };
 
 /* ---------- 저장 ---------- */
@@ -78,6 +81,15 @@ async function gh(path, { method = 'GET', body, html = false } = {}) {
     let msg = res.statusText;
     try { msg = (await res.json()).message || msg; } catch (_) { /* 무시 */ }
     throw new ApiError(res.status, msg);
+  }
+  const exp = res.headers.get('github-authentication-token-expiration');
+  if (exp) {
+    const d = new Date(exp);
+    if (!Number.isNaN(d.getTime())) {
+      state.tokenExpiry = d;
+      try { localStorage.setItem('biseosil.tokenExp', d.toISOString()); } catch (_) { /* 무시 */ }
+      updateExpiryBanner();
+    }
   }
   return res.status === 204 ? null : res.json();
 }
@@ -210,6 +222,13 @@ function assigneeOf(issue) {
 }
 function avatar(who, small) {
   const known = AGENTS.includes(who);
+  if (known && CHAR_IMG[who]) {
+    const s = el('span', { class: `avatar${small ? ' sm' : ''} av-${who}`, 'aria-hidden': 'true' });
+    const img = el('img', { src: CHAR_IMG[who], alt: '' });
+    img.style.objectPosition = CHAR_POS[who] || '50% 50%';
+    s.append(img);
+    return s;
+  }
   const text = known ? who[0] : (who || '?').slice(0, 1).toUpperCase();
   return el('span', { class: `avatar${small ? ' sm' : ''}${known ? ' av-' + who : ''}`, 'aria-hidden': 'true' }, text);
 }
@@ -224,6 +243,144 @@ function timeText(iso) {
 }
 function fullTime(iso) {
   return new Date(iso).toLocaleString('ko-KR', { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
+}
+
+/* ---------- 요청서 구조·토큰 만료·연결 상태 ---------- */
+function plainText(body, len) {
+  let t = (body || '').replace(/^\s*(?:\[(클로드|뮤즈|피클|주인)\]|\*\*(클로드|뮤즈|피클|주인)\*\*|(클로드|뮤즈|피클|주인)\s*[:：])\s*/, '');
+  t = t.replace(/[#>*`_]/g, '').replace(/\s+/g, ' ').trim();
+  return t.length > len ? t.slice(0, len) + '…' : t;
+}
+function parseRequestMeta(body) {
+  const m = { due: null, priority: null };
+  if (!body) return m;
+  const d = body.match(/기한[:：]\s*(\d{4}-\d{2}-\d{2})/);
+  if (d) m.due = d[1];
+  const p = body.match(/우선순위[:：]\s*(높음|보통|낮음)/);
+  if (p) m.priority = p[1];
+  return m;
+}
+function dueSoon(due) {
+  if (!due) return false;
+  const ms = new Date(due + 'T23:59:59').getTime() - Date.now();
+  return ms >= 0 && ms <= 3 * 86400 * 1000;
+}
+function updateExpiryBanner() {
+  const banner = $('#expiry-banner');
+  const exp = state.tokenExpiry;
+  if (!exp || Number.isNaN(exp.getTime())) { banner.hidden = true; return; }
+  const left = exp.getTime() - Date.now();
+  if (left > 7 * 86400 * 1000) { banner.hidden = true; return; }
+  banner.textContent = left < 0
+    ? '토큰이 만료되었습니다. 새 토큰으로 다시 로그인하세요.'
+    : `토큰이 ${exp.toLocaleDateString('ko-KR', { month: 'long', day: 'numeric' })}에 만료돼요. 만료 전에 새 토큰으로 바꿔 주세요.`;
+  banner.hidden = false;
+}
+function showLoginTokenWarn() {
+  const el2 = $('#login-token-warn');
+  let exp = null;
+  try { const raw = localStorage.getItem('biseosil.tokenExp'); if (raw) exp = new Date(raw); } catch (_) { /* 무시 */ }
+  if (exp && !Number.isNaN(exp.getTime()) && exp.getTime() - Date.now() < 7 * 86400 * 1000) {
+    el2.textContent = exp.getTime() < Date.now()
+      ? '저장된 토큰이 만료되었습니다. 새 토큰을 만들어 입력하세요.'
+      : `토큰이 ${exp.toLocaleDateString('ko-KR')}에 만료돼요. 미리 새 토큰을 준비하세요.`;
+    el2.hidden = false;
+  } else el2.hidden = true;
+}
+function renderSyncLine() {
+  const el2 = $('#sync-line');
+  if (!state.lastUpdated) { el2.textContent = ''; return; }
+  const diff = (Date.now() - state.lastUpdated) / 1000;
+  const rel = diff < 60 ? '방금 전' : diff < 3600 ? Math.floor(diff / 60) + '분 전' : Math.floor(diff / 3600) + '시간 전';
+  el2.textContent = rel + ' 업데이트됨';
+}
+function applyListFilter(items) {
+  let out = items;
+  if (state.query) {
+    const q = state.query.toLowerCase();
+    out = out.filter((i) => ((i.title || '') + '\n' + (i.body || '')).toLowerCase().includes(q));
+  }
+  if (state.statusFilter) {
+    const f = state.statusFilter;
+    out = out.filter((i) => labelNames(i).includes(f) || (f === '완료' && i.state === 'closed'));
+  }
+  return out;
+}
+async function updatePresence() {
+  const now = Date.now();
+  if (state.agentActivityAt && now - state.agentActivityAt < 5 * 60 * 1000) return;
+  state.agentActivityAt = now;
+  const last = { 클로드: null, 뮤즈: null, 피클: null };
+  const cands = state.open.filter((i) => i.comments > 0)
+    .sort((a, b) => new Date(b.updated_at) - new Date(a.updated_at)).slice(0, 8);
+  await Promise.all(cands.map(async (i) => {
+    try {
+      const pages = Math.max(1, Math.ceil(i.comments / 100));
+      const batch = await gh(repoPath(`/issues/${i.number}/comments?per_page=100&page=${pages}`));
+      for (const c of batch) {
+        const w = whoOf(c);
+        if (AGENTS.includes(w)) {
+          const t = new Date(c.created_at).getTime();
+          if (!last[w] || t > last[w]) last[w] = t;
+        }
+      }
+    } catch (_) { /* 무시 */ }
+  }));
+  state.agentActivity = last;
+  renderPresence();
+}
+function renderPresence() {
+  const ul = $('#presence-list');
+  if (!ul) return;
+  ul.replaceChildren(...AGENTS.map((name) => el('li', {},
+    avatar(name, true),
+    el('span', { class: 'p-name' }, name),
+    el('span', { class: 'p-time' },
+      state.agentActivity && state.agentActivity[name]
+        ? timeText(new Date(state.agentActivity[name]).toISOString()) + ' 활동'
+        : '활동 기록 없음'))));
+}
+function setReply(item, who) {
+  state.replyTo = { who, text: plainText(item.body, 100) };
+  $('#quote-text').textContent = `💬 ${who}에게 답장: “${state.replyTo.text}”`;
+  $('#quote-bar').hidden = false;
+  $('#msg').focus();
+}
+function clearReply() {
+  state.replyTo = null;
+  $('#quote-bar').hidden = true;
+}
+function renderFileList() {
+  const box = $('#r-files-list');
+  const files = [...$('#r-files').files];
+  box.replaceChildren(...files.map((f) => {
+    const row = el('span', { class: 'file-row' }, `${f.name} (${Math.round(f.size / 1024)}KB)`);
+    if (f.type.startsWith('image/')) {
+      const img = el('img', { alt: '' });
+      img.src = URL.createObjectURL(f);
+      row.prepend(img);
+    }
+    return row;
+  }));
+}
+async function createRequest() {
+  const title = $('#r-title').value.trim();
+  if (!title) return;
+  const purpose = $('#r-purpose').value.trim();
+  const due = $('#r-due').value;
+  const budget = $('#r-budget').value.trim();
+  const priority = $('#r-priority').value;
+  const content = $('#r-body').value.trim();
+  const link = $('#r-link').value.trim();
+  const files = [...$('#r-files').files];
+  const attach = [];
+  if (link) attach.push(`- [첨부 링크](${link})`);
+  for (const f of files) attach.push(`- ${f.name} (${Math.round(f.size / 1024)}KB) — 파일은 저장소에 직접 올라가지 않습니다. 링크를 함께 적어 주세요.`);
+  const body = `## 목적\n${purpose || '(없음)'}\n\n## 기한\n${due || '없음'}\n\n## 예산\n${budget || '없음'}\n\n## 우선순위\n${priority}\n\n## 내용\n${content || '(없음)'}\n\n## 첨부\n${attach.length ? attach.join('\n') : '(없음)'}\n`;
+  const issue = await gh(repoPath('/issues'), { method: 'POST', body: { title: `[요청] ${title}`, body, labels: ['대기'] } });
+  toast('요청을 올렸어요');
+  await loadRooms();
+  location.hash = '#/' + issue.number;
 }
 let toastTimer;
 function toast(text) {
@@ -271,7 +428,10 @@ function teamStatus(openIssues) {
 function renderTeam() {
   $('#team').replaceChildren(...teamStatus(state.open).map((t) => {
     const fig = el('div', { class: 'figure' });
-    fig.innerHTML = CHAR_SVG[t.name] + (t.mood === 'busy' ? LAPTOP : '');
+    const img = el('img', { src: CHAR_IMG[t.name], alt: t.name });
+    img.style.objectPosition = CHAR_POS[t.name] || '50% 50%';
+    fig.append(img);
+    if (t.mood === 'busy') fig.insertAdjacentHTML('beforeend', LAPTOP);
     const bubbleText = t.task ? splitTitle(t.task.title).text : null;
     return el('button', {
       type: 'button', class: `char ch-${t.name} ${t.mood}`,
@@ -309,6 +469,7 @@ function logout(message, keepAuth = false) {
   const e = $('#login-error');
   e.textContent = message || '';
   e.hidden = !message;
+  showLoginTokenWarn();
   history.replaceState(null, '', location.pathname + location.search);
 }
 function showApp() {
@@ -316,6 +477,9 @@ function showApp() {
   $('#login').hidden = true;
   $('#app').hidden = false;
   loadRooms().then(routeFromHash);
+  renderPresence();
+  renderSyncLine();
+  updateExpiryBanner();
   clearInterval(state.timer);
   state.timer = setInterval(() => {
     if (document.visibilityState === 'visible') refresh();
@@ -332,9 +496,12 @@ async function loadRooms() {
       state.closed = onlyIssues(await gh(repoPath('/issues?state=closed&sort=updated&direction=desc&per_page=50')));
       state.closedLoaded = true;
     }
+    state.lastUpdated = Date.now();
+    renderSyncLine();
     renderTeam();
     renderRooms();
     updateRoute();
+    updatePresence();
   } catch (err) {
     list.replaceChildren(el('li', { class: 'placeholder' }, explain(err)));
     if (err instanceof ApiError && err.status === 401) handleError(err);
@@ -348,6 +515,16 @@ function emptyState(art, title, text, action) {
 function roomCard(i) {
   const t = splitTitle(i.title);
   const status = labelNames(i).filter((n) => STATUSES.includes(n));
+  const meta = parseRequestMeta(i.body);
+  const badges = [];
+  if (meta.priority && meta.priority !== '보통') badges.push(el('span', { class: 'badge pri-high' }, meta.priority));
+  if (meta.due) badges.push(el('span', { class: 'badge' }, '기한 ' + meta.due.slice(5)));
+  if (meta.due && dueSoon(meta.due) && i.state !== 'closed') badges.push(el('span', { class: 'badge due-soon' }, '마감 임박'));
+  const metaKids = [
+    t.kind === '공간' ? `💬 ${i.comments}` : `${t.kind ? t.kind + ' ' : ''}#${i.number}${i.comments ? ` · 💬 ${i.comments}` : ''}`,
+    el('span', { class: 'labels' }, status.map(labelChip)),
+    ...badges,
+  ];
   const face = t.kind === '공간'
     ? el('span', { class: 'avatar av-space', 'aria-hidden': 'true' }, t.emoji)
     : avatar(assigneeOf(i) || '?');
@@ -362,33 +539,32 @@ function roomCard(i) {
       el('span', { class: 'r-top' },
         el('span', { class: 'r-title' }, t.text),
         el('time', { class: 'r-time', datetime: i.updated_at, title: fullTime(i.updated_at) }, timeText(i.updated_at))),
-      el('span', { class: 'r-meta' },
-        t.kind === '공간' ? `💬 ${i.comments}` : `${t.kind ? t.kind + ' ' : ''}#${i.number}${i.comments ? ` · 💬 ${i.comments}` : ''}`,
-        el('span', { class: 'labels' }, status.map(labelChip))))));
+      el('span', { class: 'r-meta' }, ...metaKids))));
 }
 function renderRooms() {
   const list = $('#room-list');
   $('#filters').hidden = state.tab !== 'tasks';
+  const searching = Boolean(state.query || state.statusFilter);
   let items;
   if (state.tab === 'spaces') {
-    items = openSpaces();
+    items = applyListFilter(openSpaces());
     if (!items.length) {
-      list.replaceChildren(emptyState('💬', '아직 대화가 없어요',
-        '아래 칸에 말하듯 쓰면 여행·일정·쇼핑처럼 주제별 공간으로 나눠서 보내 줘요.',
-        el('button', { type: 'button', class: 'primary', onclick: () => $('#q-text').focus() }, '바로 써 보기')));
+      list.replaceChildren(emptyState('💬', searching ? '검색 결과가 없어요' : '아직 대화가 없어요',
+        searching ? '검색어나 필터를 바꿔 보세요.' : '아래 칸에 말하듯 쓰면 여행·일정·쇼핑처럼 주제별 공간으로 나눠서 보내 줘요.',
+        searching ? null : el('button', { type: 'button', class: 'primary', onclick: () => $('#q-text').focus() }, '바로 써 보기')));
       return;
     }
   } else if (state.tab === 'tasks') {
-    items = state.open.filter((i) => !isSpace(i) && (!state.filter || labelNames(i).includes(state.filter)));
+    items = applyListFilter(state.open.filter((i) => !isSpace(i) && (!state.filter || labelNames(i).includes(state.filter))));
     if (!items.length) {
-      list.replaceChildren(emptyState('☕', state.filter ? `${state.filter} 일감이 없어요` : '지금은 일감이 없어요',
-        '클로드가 대화를 읽고 지시서를 만들면 여기에 보여요.'));
+      list.replaceChildren(emptyState('☕', searching ? '검색 결과가 없어요' : (state.filter ? `${state.filter} 일감이 없어요` : '지금은 일감이 없어요'),
+        searching ? '검색어나 필터를 바꿔 보세요.' : '클로드가 대화를 읽고 지시서를 만들면 여기에 보여요.'));
       return;
     }
   } else {
     if (!state.closedLoaded) { list.replaceChildren(el('li', { class: 'placeholder' }, '불러오는 중…')); return; }
-    items = state.closed;
-    if (!items.length) { list.replaceChildren(emptyState('🗂️', '끝난 일이 아직 없어요', '일이 끝나면 여기에 모여요.')); return; }
+    items = applyListFilter(state.closed);
+    if (!items.length) { list.replaceChildren(emptyState('🗂️', searching ? '검색 결과가 없어요' : '끝난 일이 아직 없어요', searching ? '검색어나 필터를 바꿔 보세요.' : '일이 끝나면 여기에 모여요.')); return; }
   }
   list.replaceChildren(...items.map(roomCard));
 }
@@ -467,7 +643,8 @@ function messageNode(item, first) {
   }
   return el('article', { class: ['msg', whoClass, mine ? 'mine' : '', first ? 'first' : ''].join(' ').trim() },
     mine ? null : avatar(who, true),
-    el('div', { class: 'who' }, mine ? null : who, el('time', { datetime: item.created_at, title: fullTime(item.created_at) }, fullTime(item.created_at))),
+    el('div', { class: 'who' }, mine ? null : who, el('time', { datetime: item.created_at, title: fullTime(item.created_at) }, fullTime(item.created_at)),
+      el('button', { type: 'button', class: 'reply-btn', onclick: () => setReply(item, who) }, '답장')),
     bubble);
 }
 function renderRoom(issue, comments, jumpToEnd) {
@@ -494,6 +671,13 @@ function renderRoom(issue, comments, jumpToEnd) {
   const box = $('#messages');
   const nearBottom = box.scrollHeight - box.scrollTop - box.clientHeight < 80;
   const nodes = [];
+  if (issue.state === 'closed') {
+    const lastAgent = [...comments].reverse().find((c) => AGENTS.includes(whoOf(c)));
+    nodes.push(el('div', { class: 'result-card' },
+      el('strong', {}, '✅ 결과 요약'),
+      el('p', {}, plainText(issue.body, 200) || '(내용 없음)'),
+      lastAgent ? el('p', { class: 'result-last' }, `${whoOf(lastAgent)}의 마지막 답변: ${plainText(lastAgent.body, 160)}`) : null));
+  }
   // 공간의 첫 글은 안내문이라 작게 보여 줌
   if (space) nodes.push(el('p', { class: 'event' }, `${t.emoji} ${t.text} 공간 · 이 주제는 여기서 이어서 말해요`));
   else nodes.push(messageNode(issue, true));
@@ -506,7 +690,12 @@ function renderRoom(issue, comments, jumpToEnd) {
 async function sendMessage(text) {
   if (!state.current) return;
   const number = state.current.number;
-  await gh(repoPath(`/issues/${number}/comments`), { method: 'POST', body: { body: text } });
+  let body = text;
+  if (state.replyTo) {
+    body = `> ${state.replyTo.who}: ${state.replyTo.text}\n\n${text}`;
+    clearReply();
+  }
+  await gh(repoPath(`/issues/${number}/comments`), { method: 'POST', body: { body } });
   await openRoom(number);
   $('#messages').scrollTop = $('#messages').scrollHeight;
 }
@@ -537,6 +726,7 @@ function routeFromHash() {
 function syncToggles() {
   for (const b of document.querySelectorAll('[data-filter]')) b.classList.toggle('on', b.dataset.filter === state.filter);
   for (const b of document.querySelectorAll('[data-tab]')) b.classList.toggle('on', b.dataset.tab === state.tab);
+  for (const b of document.querySelectorAll('[data-status]')) b.classList.toggle('on', b.dataset.status === state.statusFilter);
 }
 
 /* ---------- 이벤트 연결 ---------- */
@@ -621,6 +811,40 @@ $('#btn-ok').addEventListener('click', (e) => {
 $('#room-status').addEventListener('change', (e) => {
   withBusy(e.currentTarget, () => setStatus(e.currentTarget.value))();
 });
+
+// 답장 인용 취소
+$('#quote-clear').addEventListener('click', clearReply);
+// 거절: 거절 댓글을 남기고 대기 상태로 돌림
+$('#btn-no').addEventListener('click', (e) => {
+  const reason = prompt('거절 사유를 적어 주세요 (없으면 비워 두세요)');
+  if (reason === null) return;
+  withBusy(e.currentTarget, async () => {
+    await sendMessage('거절합니다.' + (reason.trim() ? ' 사유: ' + reason.trim() : ''));
+    await setStatus('대기');
+  })();
+});
+// 새 요청 시트
+const reqDialog = $('#req-dialog');
+$('#btn-new').addEventListener('click', () => {
+  $('#req-form').reset();
+  $('#r-files-list').replaceChildren();
+  reqDialog.showModal();
+});
+$('#req-cancel').addEventListener('click', () => reqDialog.close());
+reqDialog.addEventListener('click', (e) => { if (e.target === reqDialog) reqDialog.close(); });
+$('#r-files').addEventListener('change', renderFileList);
+$('#req-form').addEventListener('submit', (e) => {
+  e.preventDefault();
+  withBusy(e.submitter, async () => {
+    await createRequest();
+    reqDialog.close();
+  })();
+});
+// 검색·상태 필터
+$('#search').addEventListener('input', (e) => { state.query = e.target.value.trim(); renderRooms(); });
+for (const b of document.querySelectorAll('[data-status]')) {
+  b.addEventListener('click', () => { state.statusFilter = b.dataset.status; syncToggles(); renderRooms(); });
+}
 
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && state.token) refresh(); });
 
