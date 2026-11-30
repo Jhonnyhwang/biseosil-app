@@ -2,7 +2,9 @@
 
 /*
  * 비서실 대화방
- * - 이슈 하나 = 대화방 하나, 댓글 = 메시지.
+ * - 주인은 아래 칸에 말하듯 쓰기만 합니다. 내용을 보고 주제별 "공간"으로 나눠 보냅니다.
+ * - 공간 하나 = 제목이 "[공간] …"인 이슈 하나, 메시지 = 댓글.
+ * - 클로드가 공간의 말을 읽고 지시서(일감) 이슈를 만들어 뮤즈·피클에게 나눕니다.
  * - 데이터는 GitHub 저장소(이슈)에만 있고, 이 파일은 화면만 그립니다.
  * - 메시지 본문은 GitHub가 정리(sanitize)해서 주는 body_html 로 표시합니다.
  */
@@ -13,15 +15,29 @@ const AGENTS = ['클로드', '뮤즈', '피클'];
 const STATUSES = ['대기', '진행중', '승인필요', '완료'];
 const POLL_MS = 30000;
 
+// 주제별 공간. words 에 걸리는 말이 가장 많은 공간으로 보냅니다.
+const CATEGORIES = [
+  { key: '여행', emoji: '✈️', name: '여행·교통', words: ['여행', '항공', '비행기', '호텔', '숙소', '펜션', '리조트', '에어비앤비', '휴가', '관광', '투어', 'ktx', 'srt', '기차', '렌트', '공항', '해외', '출장', '제주', '부산'] },
+  { key: '일정', emoji: '📅', name: '예약·일정', words: ['예약', '일정', '약속', '미팅', '회의', '병원', '치과', '미용실', '식당', '맛집', '캘린더', '스케줄', '내일', '모레', '다음 주', '시에', '오전', '오후'] },
+  { key: '쇼핑', emoji: '🛍️', name: '쇼핑', words: ['사줘', '사 줘', '구매', '주문', '쇼핑', '쿠팡', '무신사', '배송', '반품', '교환', '최저가', '할인', '쿠폰', '장바구니', '선물'] },
+  { key: '돈', emoji: '🧾', name: '돈·서류', words: ['세금', '연말정산', '정부24', '서류', '발급', '보험', '은행', '청구', '영수증', '가계부', '예산', '환불', '납부', '요금', '등본', '증명서'] },
+  { key: '연락', emoji: '✉️', name: '연락·메일', words: ['메일', '이메일', '답장', '문자', '연락', '전화', '보내', '초대', '안내문'] },
+  { key: '기타', emoji: '💬', name: '이것저것', words: [] },
+];
+const SPACE_PREFIX = '[공간]';
+
 const $ = (sel) => document.querySelector(sel);
 const state = {
   repo: '', token: '', viewer: null,
-  filter: '', issueState: 'open',
-  issues: [], current: null, currentStamp: '',
+  tab: 'spaces', filter: '',
+  open: [], closed: [], closedLoaded: false,
+  current: null, currentStamp: '',
+  route: null, // 직접 고른 보낼 곳 (없으면 자동)
   timer: null, busy: false,
 };
 
 /* ---------- 저장 ---------- */
+function safeStore(name) { try { return window[name]; } catch (_) { return null; } }
 function loadAuth() {
   for (const store of [safeStore('sessionStorage'), safeStore('localStorage')]) {
     try {
@@ -41,7 +57,6 @@ function clearAuth() {
     try { const s = safeStore(name); s && s.removeItem(STORE_KEY); } catch (_) { /* 무시 */ }
   }
 }
-function safeStore(name) { try { return window[name]; } catch (_) { return null; } }
 
 /* ---------- GitHub API ---------- */
 class ApiError extends Error {
@@ -67,6 +82,7 @@ async function gh(path, { method = 'GET', body, html = false } = {}) {
   return res.status === 204 ? null : res.json();
 }
 const repoPath = (rest = '') => `/repos/${state.repo}${rest}`;
+const onlyIssues = (items) => items.filter((i) => !i.pull_request);
 
 async function fetchAllComments(number) {
   const all = [];
@@ -91,6 +107,79 @@ function whoOf(item) {
   return item.user ? item.user.login : '알 수 없음';
 }
 
+/* ---------- 공간 ---------- */
+const isSpace = (issue) => issue.title.startsWith(SPACE_PREFIX);
+const spaceTitle = (emoji, name) => `${SPACE_PREFIX} ${emoji} ${name}`;
+function spaceInfo(issue) {
+  const rest = issue.title.slice(SPACE_PREFIX.length).trim();
+  const m = rest.match(/^(\p{Extended_Pictographic}️?)\s*(.*)$/u);
+  return m ? { emoji: m[1], name: m[2] || rest } : { emoji: '📌', name: rest };
+}
+function detectCategory(text) {
+  const t = text.toLowerCase();
+  let best = CATEGORIES[CATEGORIES.length - 1], score = 0;
+  for (const c of CATEGORIES) {
+    const s = c.words.reduce((n, w) => n + (t.includes(w) ? 1 : 0), 0);
+    if (s > score) { best = c; score = s; }
+  }
+  return best;
+}
+const openSpaces = () => state.open.filter(isSpace);
+const spaceForCategory = (c) => openSpaces().find((i) => spaceInfo(i).name === c.name);
+function autoTarget(text) {
+  const c = detectCategory(text);
+  const issue = spaceForCategory(c);
+  return issue ? { type: 'space', issue, auto: true } : { type: 'cat', cat: c, auto: true };
+}
+function targetLabel(t) {
+  if (t.type === 'space') { const s = spaceInfo(t.issue); return `${s.emoji} ${s.name}`; }
+  if (t.type === 'cat') return `${t.cat.emoji} ${t.cat.name}`;
+  return '＋ 새 공간';
+}
+function sameTarget(a, b) {
+  if (!a || !b || a.type !== b.type) return false;
+  if (a.type === 'space') return a.issue.number === b.issue.number;
+  if (a.type === 'cat') return a.cat.key === b.cat.key;
+  return true;
+}
+function routeOptions(text) {
+  const auto = autoTarget(text);
+  const opts = [auto];
+  for (const issue of openSpaces()) {
+    const o = { type: 'space', issue };
+    if (!sameTarget(o, auto)) opts.push(o);
+  }
+  for (const cat of CATEGORIES) {
+    if (spaceForCategory(cat)) continue;
+    const o = { type: 'cat', cat };
+    if (!sameTarget(o, auto)) opts.push(o);
+  }
+  opts.push({ type: 'custom' });
+  return opts;
+}
+async function createSpace(emoji, name) {
+  return gh(repoPath('/issues'), {
+    method: 'POST',
+    body: {
+      title: spaceTitle(emoji, name),
+      body: `${emoji} **${name}** 공간입니다. 주인이 이 주제로 시키는 일을 여기 모읍니다.\n\n` +
+        '- 주인은 말하듯 짧게 남깁니다.\n- 클로드는 새 메시지를 읽고 `[클로드]` 이름표로 답하고, 필요하면 지시서를 만들어 뮤즈·피클에게 나눕니다.\n',
+      labels: ['클로드'],
+    },
+  });
+}
+async function sendToTarget(target, text) {
+  let issue = target.type === 'space' ? target.issue : null;
+  if (target.type === 'cat') issue = await createSpace(target.cat.emoji, target.cat.name);
+  if (target.type === 'custom') {
+    const name = (prompt('새 공간 이름을 정해 주세요 (예: 이사 준비)') || '').trim();
+    if (!name) return null;
+    issue = await createSpace('📌', name.slice(0, 30));
+  }
+  await gh(repoPath(`/issues/${issue.number}/comments`), { method: 'POST', body: { body: text } });
+  return issue;
+}
+
 /* ---------- 표시 도우미 ---------- */
 function el(tag, attrs = {}, ...children) {
   const node = document.createElement(tag);
@@ -110,6 +199,20 @@ function labelChip(name) {
   if (STATUSES.includes(name)) cls.push('st-' + name);
   return el('span', { class: cls.join(' ') }, name);
 }
+function splitTitle(title) {
+  if (title.startsWith(SPACE_PREFIX)) { const s = spaceInfo({ title }); return { kind: '공간', text: s.name, emoji: s.emoji }; }
+  const m = title.match(/^\s*\[(요청|지시)\]\s*(.*)$/);
+  return m ? { kind: m[1], text: m[2] || title } : { kind: '', text: title };
+}
+function assigneeOf(issue) {
+  const names = labelNames(issue);
+  return AGENTS.find((a) => names.includes(a) && a !== '클로드') || (names.includes('클로드') ? '클로드' : null);
+}
+function avatar(who, small) {
+  const known = AGENTS.includes(who);
+  const text = known ? who[0] : (who || '?').slice(0, 1).toUpperCase();
+  return el('span', { class: `avatar${small ? ' sm' : ''}${known ? ' av-' + who : ''}`, 'aria-hidden': 'true' }, text);
+}
 function timeText(iso) {
   const d = new Date(iso);
   const diff = (Date.now() - d.getTime()) / 1000;
@@ -128,7 +231,7 @@ function toast(text) {
   t.textContent = text;
   t.hidden = false;
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => { t.hidden = true; }, 3500);
+  toastTimer = setTimeout(() => { t.hidden = true; }, 3000);
 }
 function explain(err) {
   if (err instanceof ApiError) {
@@ -144,49 +247,15 @@ function handleError(err) {
   if (err instanceof ApiError && err.status === 401) { logout('토큰이 맞지 않거나 만료되었습니다. 다시 입력하세요.'); return; }
   toast(explain(err));
 }
+function withBusy(button, fn) {
+  return async (...args) => {
+    if (button) button.disabled = true;
+    try { await fn(...args); } catch (err) { handleError(err); } finally { if (button) button.disabled = false; }
+  };
+}
+function autoGrow(t, max) { t.style.height = 'auto'; t.style.height = Math.min(t.scrollHeight, max) + 'px'; }
 
-
-/* ---------- 비서들 (직접 그린 캐릭터) ---------- */
-const INK = '#3b2f2a';
-const CHAR_SVG = {
-  // 클로드: 주황 스카프를 맨 하얀 토끼
-  클로드: `<svg viewBox="0 0 100 100" aria-hidden="true">
-    <g class="ear ear-l"><ellipse cx="38" cy="24" rx="8" ry="21" fill="#fffaf5" stroke="${INK}" stroke-width="2.5"/><ellipse cx="38" cy="26" rx="3.5" ry="14" fill="#ffc9b8"/></g>
-    <g class="ear ear-r"><ellipse cx="62" cy="24" rx="8" ry="21" fill="#fffaf5" stroke="${INK}" stroke-width="2.5"/><ellipse cx="62" cy="26" rx="3.5" ry="14" fill="#ffc9b8"/></g>
-    <ellipse cx="50" cy="64" rx="30" ry="26" fill="#fffaf5" stroke="${INK}" stroke-width="2.5"/>
-    <path d="M27 76 Q50 88 73 76 L71 82 Q50 93 29 82 Z" fill="#e8763a"/>
-    <circle cx="40" cy="60" r="3.2" fill="${INK}"/><circle cx="60" cy="60" r="3.2" fill="${INK}"/>
-    <circle cx="41" cy="59" r="1" fill="#fff"/><circle cx="61" cy="59" r="1" fill="#fff"/>
-    <ellipse cx="32" cy="68" rx="5" ry="3" fill="#ffb3a7" opacity=".85"/><ellipse cx="68" cy="68" rx="5" ry="3" fill="#ffb3a7" opacity=".85"/>
-    <path d="M46 67 Q50 71 54 67" fill="none" stroke="${INK}" stroke-width="2" stroke-linecap="round"/>
-  </svg>`,
-  // 뮤즈: 보라색 게
-  뮤즈: `<svg viewBox="0 0 100 100" aria-hidden="true">
-    <g class="claw claw-l"><path d="M22 58 L14 44" stroke="${INK}" stroke-width="2.5"/><path d="M14 30 a11 11 0 1 0 10 14 l-8 -4 z" fill="#b59cf9" stroke="${INK}" stroke-width="2.5" stroke-linejoin="round"/></g>
-    <g class="claw claw-r"><path d="M78 58 L86 44" stroke="${INK}" stroke-width="2.5"/><path d="M86 30 a11 11 0 1 1 -10 14 l8 -4 z" fill="#b59cf9" stroke="${INK}" stroke-width="2.5" stroke-linejoin="round"/></g>
-    <path d="M30 84 l-6 8 M40 87 l-3 8 M60 87 l3 8 M70 84 l6 8" stroke="${INK}" stroke-width="2.5" stroke-linecap="round"/>
-    <path d="M42 46 L40 34 M58 46 L60 34" stroke="${INK}" stroke-width="2.5"/>
-    <ellipse cx="50" cy="66" rx="32" ry="22" fill="#b59cf9" stroke="${INK}" stroke-width="2.5"/>
-    <circle cx="40" cy="30" r="6" fill="#fff" stroke="${INK}" stroke-width="2.5"/><circle cx="60" cy="30" r="6" fill="#fff" stroke="${INK}" stroke-width="2.5"/>
-    <circle class="pupil" cx="41" cy="31" r="2.6" fill="${INK}"/><circle class="pupil" cx="61" cy="31" r="2.6" fill="${INK}"/>
-    <ellipse cx="34" cy="70" rx="5" ry="3" fill="#ffb3c7" opacity=".8"/><ellipse cx="66" cy="70" rx="5" ry="3" fill="#ffb3c7" opacity=".8"/>
-    <path d="M45 68 Q50 72 55 68" fill="none" stroke="${INK}" stroke-width="2" stroke-linecap="round"/>
-  </svg>`,
-  // 피클: 오돌토돌 초록 오이피클
-  피클: `<svg viewBox="0 0 100 100" aria-hidden="true">
-    <rect x="28" y="18" width="44" height="72" rx="22" fill="#8fd07a" stroke="${INK}" stroke-width="2.5"/>
-    <circle cx="36" cy="32" r="2.2" fill="#5fa84f"/><circle cx="62" cy="28" r="2.2" fill="#5fa84f"/><circle cx="66" cy="78" r="2.2" fill="#5fa84f"/>
-    <circle cx="34" cy="80" r="2.2" fill="#5fa84f"/><circle cx="50" cy="24" r="2" fill="#5fa84f"/>
-    <g class="arm arm-l"><path d="M29 62 Q20 66 19 74" fill="none" stroke="${INK}" stroke-width="2.5" stroke-linecap="round"/></g>
-    <g class="arm arm-r"><path d="M71 62 Q80 66 81 74" fill="none" stroke="${INK}" stroke-width="2.5" stroke-linecap="round"/></g>
-    <circle cx="42" cy="50" r="3.2" fill="${INK}"/><circle cx="58" cy="50" r="3.2" fill="${INK}"/>
-    <circle cx="43" cy="49" r="1" fill="#fff"/><circle cx="59" cy="49" r="1" fill="#fff"/>
-    <ellipse cx="35" cy="58" rx="4.5" ry="2.6" fill="#ffb3a7" opacity=".8"/><ellipse cx="65" cy="58" rx="4.5" ry="2.6" fill="#ffb3a7" opacity=".8"/>
-    <path d="M46 57 Q50 61 54 57" fill="none" stroke="${INK}" stroke-width="2" stroke-linecap="round"/>
-  </svg>`,
-};
-const LAPTOP = `<svg class="prop" viewBox="0 0 60 30" aria-hidden="true"><rect x="10" y="2" width="40" height="22" rx="3" fill="#cfd3dc" stroke="${INK}" stroke-width="2"/><rect x="15" y="6" width="30" height="14" rx="1.5" fill="#9fd3ff"/><path d="M4 26 h52 l-4 4 h-44 z" fill="#aeb4c0" stroke="${INK}" stroke-width="2" stroke-linejoin="round"/></svg>`;
-
+/* ---------- 비서들 무대 ---------- */
 function teamStatus(openIssues) {
   return AGENTS.map((name) => {
     const mine = openIssues.filter((i) => labelNames(i).includes(name));
@@ -199,20 +268,17 @@ function teamStatus(openIssues) {
     return { name, mood, line, task };
   });
 }
-function renderTeam(openIssues) {
-  const box = $('#team');
-  if (!box) return;
-  box.replaceChildren(...teamStatus(openIssues).map((t) => {
+function renderTeam() {
+  $('#team').replaceChildren(...teamStatus(state.open).map((t) => {
     const fig = el('div', { class: 'figure' });
     fig.innerHTML = CHAR_SVG[t.name] + (t.mood === 'busy' ? LAPTOP : '');
-    const bubbleText = t.mood === 'busy' || t.mood === 'wait' || t.mood === 'ready'
-      ? splitTitle(t.task.title).text : null;
+    const bubbleText = t.task ? splitTitle(t.task.title).text : null;
     return el('button', {
       type: 'button', class: `char ch-${t.name} ${t.mood}`,
       'aria-label': `${t.name}: ${t.line}${bubbleText ? ', ' + bubbleText : ''}`,
       onclick: () => {
-        if (t.task) location.hash = '#/' + t.task.number;
-        else { state.filter = t.name; syncToggles(); loadRooms(); }
+        if (t.task) { location.hash = '#/' + t.task.number; return; }
+        state.tab = 'tasks'; state.filter = t.name; syncToggles(); renderRooms();
       },
     },
     bubbleText ? el('span', { class: 'think' }, bubbleText) : el('span', { class: 'zz', 'aria-hidden': 'true' }, 'z', el('b', {}, 'z'), el('i', {}, 'z')),
@@ -236,7 +302,7 @@ async function login(repo, token, remember) {
 function logout(message, keepAuth = false) {
   if (!keepAuth) clearAuth();
   clearInterval(state.timer);
-  Object.assign(state, { token: '', viewer: null, issues: [], current: null, currentStamp: '' });
+  Object.assign(state, { token: '', viewer: null, open: [], closed: [], closedLoaded: false, current: null, currentStamp: '' });
   $('#app').hidden = true;
   $('#login').hidden = false;
   $('#f-token').value = '';
@@ -256,68 +322,97 @@ function showApp() {
   }, POLL_MS);
 }
 
-/* ---------- 대화방 목록 ---------- */
+/* ---------- 목록 ---------- */
 async function loadRooms() {
   const list = $('#room-list');
-  if (!state.issues.length) list.replaceChildren(el('li', { class: 'placeholder' }, '불러오는 중…'));
-  const q = new URLSearchParams({ state: state.issueState, sort: 'updated', direction: 'desc', per_page: '50' });
-  if (state.filter) q.set('labels', state.filter);
+  if (!state.open.length) list.replaceChildren(el('li', { class: 'placeholder' }, '불러오는 중…'));
   try {
-    const items = await gh(repoPath('/issues?' + q));
-    state.issues = items.filter((i) => !i.pull_request);
+    state.open = onlyIssues(await gh(repoPath('/issues?state=open&sort=updated&direction=desc&per_page=100')));
+    if (state.tab === 'closed') {
+      state.closed = onlyIssues(await gh(repoPath('/issues?state=closed&sort=updated&direction=desc&per_page=50')));
+      state.closedLoaded = true;
+    }
+    renderTeam();
     renderRooms();
-    const allOpen = state.issueState === 'open' && !state.filter
-      ? state.issues
-      : (await gh(repoPath('/issues?state=open&per_page=100'))).filter((i) => !i.pull_request);
-    renderTeam(allOpen);
+    updateRoute();
   } catch (err) {
     list.replaceChildren(el('li', { class: 'placeholder' }, explain(err)));
     if (err instanceof ApiError && err.status === 401) handleError(err);
   }
 }
-function assigneeOf(issue) {
-  const names = labelNames(issue);
-  return AGENTS.find((a) => names.includes(a) && a !== '클로드') || (names.includes('클로드') ? '클로드' : null);
+function emptyState(art, title, text, action) {
+  return el('li', { class: 'empty-state' },
+    el('div', { class: 'empty-art', 'aria-hidden': 'true' }, art),
+    el('strong', {}, title), el('p', {}, text), action || null);
 }
-function avatar(who, small) {
-  const known = AGENTS.includes(who);
-  const text = known ? who[0] : who === '요청' ? '요' : (who || '?').slice(0, 1).toUpperCase();
-  return el('span', { class: `avatar${small ? ' sm' : ''} ${known || who === '요청' ? 'av-' + who : ''}`, 'aria-hidden': 'true' }, text);
-}
-function splitTitle(title) {
-  const m = title.match(/^\s*\[(요청|지시)\]\s*(.*)$/);
-  return m ? { kind: m[1], text: m[2] || title } : { kind: '', text: title };
+function roomCard(i) {
+  const t = splitTitle(i.title);
+  const status = labelNames(i).filter((n) => STATUSES.includes(n));
+  const face = t.kind === '공간'
+    ? el('span', { class: 'avatar av-space', 'aria-hidden': 'true' }, t.emoji)
+    : avatar(assigneeOf(i) || '?');
+  return el('li', {},
+    el('button', {
+      type: 'button',
+      class: 'room-card' + (state.current && state.current.number === i.number ? ' active' : ''),
+      onclick: () => { location.hash = '#/' + i.number; },
+    },
+    face,
+    el('span', { class: 'r-body' },
+      el('span', { class: 'r-top' },
+        el('span', { class: 'r-title' }, t.text),
+        el('time', { class: 'r-time', datetime: i.updated_at, title: fullTime(i.updated_at) }, timeText(i.updated_at))),
+      el('span', { class: 'r-meta' },
+        t.kind === '공간' ? `💬 ${i.comments}` : `${t.kind ? t.kind + ' ' : ''}#${i.number}${i.comments ? ` · 💬 ${i.comments}` : ''}`,
+        el('span', { class: 'labels' }, status.map(labelChip))))));
 }
 function renderRooms() {
   const list = $('#room-list');
-  if (!state.issues.length) {
-    const open = state.issueState === 'open';
-    list.replaceChildren(el('li', { class: 'empty-state' },
-      el('div', { class: 'empty-art', 'aria-hidden': 'true' }, open ? '☕' : '🗂️'),
-      el('strong', {}, open ? (state.filter ? `${state.filter} 일이 없어요` : '지금은 할 일이 없어요') : '끝난 일이 아직 없어요'),
-      el('p', {}, open ? '아래 칸에 말하듯 쓰면 클로드가 받아서 나눠 줘요.' : '일이 끝나면 여기에 모여요.'),
-      open ? el('button', { type: 'button', class: 'primary', onclick: () => qText.focus() }, '아래 칸에 바로 써 보기') : null));
-    return;
+  $('#filters').hidden = state.tab !== 'tasks';
+  let items;
+  if (state.tab === 'spaces') {
+    items = openSpaces();
+    if (!items.length) {
+      list.replaceChildren(emptyState('💬', '아직 대화가 없어요',
+        '아래 칸에 말하듯 쓰면 여행·일정·쇼핑처럼 주제별 공간으로 나눠서 보내 줘요.',
+        el('button', { type: 'button', class: 'primary', onclick: () => $('#q-text').focus() }, '바로 써 보기')));
+      return;
+    }
+  } else if (state.tab === 'tasks') {
+    items = state.open.filter((i) => !isSpace(i) && (!state.filter || labelNames(i).includes(state.filter)));
+    if (!items.length) {
+      list.replaceChildren(emptyState('☕', state.filter ? `${state.filter} 일감이 없어요` : '지금은 일감이 없어요',
+        '클로드가 대화를 읽고 지시서를 만들면 여기에 보여요.'));
+      return;
+    }
+  } else {
+    if (!state.closedLoaded) { list.replaceChildren(el('li', { class: 'placeholder' }, '불러오는 중…')); return; }
+    items = state.closed;
+    if (!items.length) { list.replaceChildren(emptyState('🗂️', '끝난 일이 아직 없어요', '일이 끝나면 여기에 모여요.')); return; }
   }
-  list.replaceChildren(...state.issues.map((i) => {
-    const t = splitTitle(i.title);
-    const who = assigneeOf(i) || (t.kind === '요청' ? '요청' : '');
-    const status = labelNames(i).filter((n) => STATUSES.includes(n));
-    return el('li', {},
-      el('button', {
-        type: 'button',
-        class: 'room-card' + (state.current && state.current.number === i.number ? ' active' : ''),
-        onclick: () => { location.hash = '#/' + i.number; },
-      },
-      avatar(who || '?'),
-      el('span', { class: 'r-body' },
-        el('span', { class: 'r-top' },
-          el('span', { class: 'r-title' }, t.text),
-          el('time', { class: 'r-time', datetime: i.updated_at, title: fullTime(i.updated_at) }, timeText(i.updated_at))),
-        el('span', { class: 'r-meta' },
-          `${t.kind ? t.kind + ' ' : ''}#${i.number}`, i.comments ? ` · 💬 ${i.comments}` : null,
-          el('span', { class: 'labels' }, status.map(labelChip))))));
-  }));
+  list.replaceChildren(...items.map(roomCard));
+}
+
+/* ---------- 보낼 곳 고르기 (빠른 입력) ---------- */
+function currentTarget(text) {
+  if (state.route) {
+    // 직접 고른 공간이 그사이 닫혔으면 자동으로 돌아감
+    if (state.route.type !== 'space' || state.open.some((i) => i.number === state.route.issue.number)) return state.route;
+    state.route = null;
+  }
+  return autoTarget(text);
+}
+function updateRoute() {
+  const text = $('#q-text').value.trim();
+  const box = $('#route');
+  if (!text) { box.hidden = true; state.route = null; return; }
+  box.hidden = false;
+  const chosen = currentTarget(text);
+  $('#route-chips').replaceChildren(...routeOptions(text).map((o) => el('button', {
+    type: 'button',
+    class: 'route-chip' + (sameTarget(o, chosen) ? ' on' : '') + (o.type !== 'space' ? ' new' : ''),
+    onclick: () => { state.route = o.auto ? null : o; updateRoute(); },
+  }, targetLabel(o), o.auto ? el('em', {}, '자동') : null, o.type === 'cat' ? el('em', {}, '새로') : null)));
 }
 
 /* ---------- 대화방 ---------- */
@@ -357,12 +452,19 @@ function closeRoom() {
 function messageNode(item, first) {
   const who = whoOf(item);
   const mine = who === '주인';
-  const whoClass = AGENTS.includes(who) || who === '주인' ? 'who-' + who : 'who-other';
+  const whoClass = AGENTS.includes(who) || mine ? 'who-' + who : 'who-other';
   const bubble = el('div', { class: 'bubble' });
   // body_html 은 GitHub가 위험한 태그와 스크립트를 걸러서 줍니다.
   if (item.body_html) bubble.innerHTML = item.body_html;
   else bubble.textContent = item.body || '(내용 없음)';
   for (const a of bubble.querySelectorAll('a[href]')) { a.target = '_blank'; a.rel = 'noopener noreferrer'; }
+  // 첫머리 이름표([클로드] 등)는 이름 줄에 이미 나오니 말풍선에서는 뺌
+  const walker = document.createTreeWalker(bubble, NodeFilter.SHOW_TEXT);
+  for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+    if (!n.nodeValue.trim()) continue;
+    n.nodeValue = n.nodeValue.replace(/^\s*\[(클로드|뮤즈|피클|주인)\]\s*/, '');
+    break;
+  }
   return el('article', { class: ['msg', whoClass, mine ? 'mine' : '', first ? 'first' : ''].join(' ').trim() },
     mine ? null : avatar(who, true),
     el('div', { class: 'who' }, mine ? null : who, el('time', { datetime: item.created_at, title: fullTime(item.created_at) }, fullTime(item.created_at))),
@@ -370,8 +472,9 @@ function messageNode(item, first) {
 }
 function renderRoom(issue, comments, jumpToEnd) {
   const t = splitTitle(issue.title);
-  $('#room-title').textContent = t.text;
-  $('#room-sub').textContent = `${t.kind ? t.kind + ' ' : ''}#${issue.number}${issue.state === 'closed' ? ' · 끝남' : ''}`;
+  const space = t.kind === '공간';
+  $('#room-title').textContent = space ? `${t.emoji} ${t.text}` : t.text;
+  $('#room-sub').textContent = space ? '공간' : `${t.kind ? t.kind + ' ' : ''}#${issue.number}${issue.state === 'closed' ? ' · 끝남' : ''}`;
   const names = labelNames(issue);
   $('#room-labels').replaceChildren(...names.filter((n) => !STATUSES.includes(n)).map(labelChip));
   $('#room-link').href = issue.html_url;
@@ -386,15 +489,20 @@ function renderRoom(issue, comments, jumpToEnd) {
 
   $('#approve-bar').hidden = !(names.includes('승인필요') && issue.state === 'open');
   $('#composer').hidden = issue.state === 'closed' && issue.locked;
+  $('#msg').placeholder = space ? `${t.text}에 이어서 말하기` : '메시지 보내기';
 
   const box = $('#messages');
   const nearBottom = box.scrollHeight - box.scrollTop - box.clientHeight < 80;
-  const nodes = [messageNode(issue, true), ...comments.map((c) => messageNode(c, false))];
+  const nodes = [];
+  // 공간의 첫 글은 안내문이라 작게 보여 줌
+  if (space) nodes.push(el('p', { class: 'event' }, `${t.emoji} ${t.text} 공간 · 이 주제는 여기서 이어서 말해요`));
+  else nodes.push(messageNode(issue, true));
+  nodes.push(...comments.map((c) => messageNode(c, false)));
   if (issue.state === 'closed') nodes.push(el('p', { class: 'event' }, '이 일은 끝났습니다' + (issue.closed_at ? ` · ${fullTime(issue.closed_at)}` : '')));
+  if (space && !comments.length) nodes.push(el('p', { class: 'event' }, '아래 칸에 첫 메시지를 남겨 보세요'));
   box.replaceChildren(...nodes);
   if (jumpToEnd || nearBottom) box.scrollTop = box.scrollHeight;
 }
-
 async function sendMessage(text) {
   if (!state.current) return;
   const number = state.current.number;
@@ -410,33 +518,6 @@ async function setStatus(value) {
   await gh(repoPath(`/issues/${issue.number}/labels`), { method: 'PUT', body: { labels } });
   toast(`상태를 '${value}'(으)로 바꿨습니다.`);
   await Promise.all([openRoom(issue.number), loadRooms()]);
-}
-
-/* ---------- 새 요청 ---------- */
-function requestBody(f) {
-  if (f.raw) return `## 하고 싶은 일\n${f.raw.trim()}\n\n_폰에서 빠르게 올린 요청입니다. 빠진 정보는 클로드가 댓글로 물어봅니다._\n`;
-  const part = (title, v) => `## ${title}\n${v.trim() || '-'}\n`;
-  return [
-    part('하고 싶은 일', f.title),
-    part('기한', f.due),
-    part('조건', f.cond),
-    part('승인 없이 해도 되는 것', f.free),
-  ].join('\n');
-}
-async function quickRequest(text) {
-  const firstLine = text.split('\n').map((l) => l.trim()).find(Boolean) || text;
-  const title = firstLine.length > 40 ? firstLine.slice(0, 40) + '…' : firstLine;
-  await createRequest({ title, due: '', cond: '', free: '', raw: text });
-}
-async function createRequest(f) {
-  const issue = await gh(repoPath('/issues'), {
-    method: 'POST',
-    body: { title: '[요청] ' + f.title.trim(), body: requestBody(f), labels: ['클로드', '대기'] },
-  });
-  state.issueState = 'open';
-  syncToggles();
-  await loadRooms();
-  location.hash = '#/' + issue.number;
 }
 
 /* ---------- 새로 고침 / 주소 ---------- */
@@ -455,17 +536,10 @@ function routeFromHash() {
 }
 function syncToggles() {
   for (const b of document.querySelectorAll('[data-filter]')) b.classList.toggle('on', b.dataset.filter === state.filter);
-  for (const b of document.querySelectorAll('[data-state]')) b.classList.toggle('on', b.dataset.state === state.issueState);
+  for (const b of document.querySelectorAll('[data-tab]')) b.classList.toggle('on', b.dataset.tab === state.tab);
 }
 
 /* ---------- 이벤트 연결 ---------- */
-function withBusy(button, fn) {
-  return async (...args) => {
-    if (button) button.disabled = true;
-    try { await fn(...args); } catch (err) { handleError(err); } finally { if (button) button.disabled = false; }
-  };
-}
-
 $('#login-form').addEventListener('submit', async (e) => {
   e.preventDefault();
   const btn = e.submitter || $('#login-form button[type=submit]');
@@ -479,13 +553,18 @@ $('#login-form').addEventListener('submit', async (e) => {
     errBox.hidden = false;
   } finally { btn.disabled = false; }
 });
-$('#btn-logout').addEventListener('click', () => logout());
+$('#btn-logout').addEventListener('click', () => { if (confirm('나갈까요? 이 기기에 저장된 토큰도 지워집니다.')) logout(); });
 
 for (const b of document.querySelectorAll('[data-filter]')) {
-  b.addEventListener('click', () => { state.filter = b.dataset.filter; syncToggles(); loadRooms(); });
+  b.addEventListener('click', () => { state.filter = b.dataset.filter; syncToggles(); renderRooms(); });
 }
-for (const b of document.querySelectorAll('[data-state]')) {
-  b.addEventListener('click', () => { state.issueState = b.dataset.state; syncToggles(); state.issues = []; loadRooms(); });
+for (const b of document.querySelectorAll('[data-tab]')) {
+  b.addEventListener('click', () => {
+    state.tab = b.dataset.tab;
+    syncToggles();
+    renderRooms();
+    if (state.tab === 'closed') loadRooms();
+  });
 }
 
 $('#btn-back').addEventListener('click', () => {
@@ -494,8 +573,34 @@ $('#btn-back').addEventListener('click', () => {
 });
 window.addEventListener('hashchange', routeFromHash);
 
+// 빠른 입력: 쓰는 동안 보낼 곳을 자동으로 고름
+const qText = $('#q-text');
+qText.addEventListener('input', () => { autoGrow(qText, 140); updateRoute(); });
+qText.addEventListener('keydown', (e) => {
+  if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); $('#quick').requestSubmit(); }
+});
+$('#quick').addEventListener('submit', (e) => {
+  e.preventDefault();
+  const text = qText.value.trim();
+  if (!text) { qText.focus(); return; }
+  const target = currentTarget(text);
+  withBusy(e.submitter, async () => {
+    const issue = await sendToTarget(target, text);
+    if (!issue) return;
+    qText.value = '';
+    autoGrow(qText, 140);
+    state.route = null;
+    updateRoute();
+    const s = spaceInfo(issue);
+    toast(`${s.emoji} ${s.name}에 보냈어요`);
+    await loadRooms();
+    location.hash = '#/' + issue.number;
+  })();
+});
+
+// 대화방 안에서 보내기
 const msg = $('#msg');
-msg.addEventListener('input', () => { msg.style.height = 'auto'; msg.style.height = Math.min(msg.scrollHeight, 180) + 'px'; });
+msg.addEventListener('input', () => autoGrow(msg, 160));
 msg.addEventListener('keydown', (e) => {
   if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); $('#composer').requestSubmit(); }
 });
@@ -506,57 +611,15 @@ $('#composer').addEventListener('submit', (e) => {
   withBusy(e.submitter, async () => {
     await sendMessage(text);
     msg.value = '';
-    msg.style.height = 'auto';
+    autoGrow(msg, 160);
   })();
 });
 $('#btn-ok').addEventListener('click', (e) => {
-  if (!confirm('이 일에 OK 댓글을 남길까요? 클로드가 다음 단계로 진행합니다.')) return;
+  if (!confirm('OK 댓글을 남길까요? 클로드가 다음 단계로 진행합니다.')) return;
   withBusy(e.currentTarget, () => sendMessage('OK'))();
 });
 $('#room-status').addEventListener('change', (e) => {
   withBusy(e.currentTarget, () => setStatus(e.currentTarget.value))();
-});
-
-const dlg = $('#new-dialog');
-const qText = $('#q-text');
-qText.addEventListener('input', () => { qText.style.height = 'auto'; qText.style.height = Math.min(qText.scrollHeight, 140) + 'px'; });
-qText.addEventListener('keydown', (e) => {
-  if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); $('#quick').requestSubmit(); }
-});
-$('#quick').addEventListener('submit', (e) => {
-  e.preventDefault();
-  const text = qText.value.trim();
-  if (!text) { qText.focus(); return; }
-  withBusy(e.submitter, async () => {
-    await quickRequest(text);
-    qText.value = '';
-    qText.style.height = 'auto';
-    toast('클로드에게 전달했어요 🐰');
-  })();
-});
-function openNew() {
-  $('#new-form').reset();
-  $('#new-error').hidden = true;
-  dlg.showModal();
-}
-$('#btn-new').addEventListener('click', openNew);
-// 시트 바깥(어두운 부분)을 누르면 닫기
-dlg.addEventListener('click', (e) => { if (e.target === dlg) dlg.close(); });
-$('#new-cancel').addEventListener('click', () => dlg.close());
-$('#new-form').addEventListener('submit', async (e) => {
-  e.preventDefault();
-  const btn = e.submitter;
-  const f = { title: $('#n-title').value, due: $('#n-due').value, cond: $('#n-cond').value, free: $('#n-free').value };
-  if (!f.title.trim()) return;
-  btn.disabled = true;
-  try {
-    await createRequest(f);
-    dlg.close();
-    toast('요청을 올렸습니다.');
-  } catch (err) {
-    $('#new-error').textContent = explain(err);
-    $('#new-error').hidden = false;
-  } finally { btn.disabled = false; }
 });
 
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && state.token) refresh(); });

@@ -56,35 +56,39 @@
           <div class="team" id="team"></div>
         </section>
 
-        <nav class="filters" aria-label="담당 필터">
+        <div class="segment" role="tablist">
+          <button type="button" data-tab="spaces" class="on">대화</button>
+          <button type="button" data-tab="tasks">일감</button>
+          <button type="button" data-tab="closed">끝난 일</button>
+        </div>
+        <nav class="filters" id="filters" aria-label="담당 필터" hidden>
           <button type="button" data-filter="" class="chip on">전체</button>
           <button type="button" data-filter="클로드" class="chip c-클로드"><i></i>클로드</button>
           <button type="button" data-filter="뮤즈" class="chip c-뮤즈"><i></i>뮤즈</button>
           <button type="button" data-filter="피클" class="chip c-피클"><i></i>피클</button>
           <button type="button" data-filter="승인필요" class="chip c-승인필요"><i></i>승인필요</button>
         </nav>
-        <div class="segment" role="tablist">
-          <button type="button" data-state="open" class="on">진행 중</button>
-          <button type="button" data-state="closed">끝난 일</button>
-        </div>
         <ul id="room-list" class="room-list" aria-live="polite"></ul>
       </div>
 
       <form id="quick" class="quick">
-        <button id="btn-new" class="icon-btn" type="button" aria-label="자세히 쓰기" title="자세히 쓰기">
-          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h10M4 18h7"/></svg>
-        </button>
-        <textarea id="q-text" rows="1" placeholder="뭐 부탁할까요?" aria-label="빠른 요청"></textarea>
-        <button type="submit" class="send" aria-label="요청 보내기">
+        <div class="route" id="route" hidden>
+          <span class="route-label">보낼 곳</span>
+          <div class="route-chips" id="route-chips"></div>
+        </div>
+        <div class="quick-row">
+        <textarea id="q-text" rows="1" placeholder="뭐 부탁할까요? 말하듯 쓰세요" aria-label="빠른 요청"></textarea>
+        <button type="submit" class="send" aria-label="보내기">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5M5 12l7-7 7 7"/></svg>
         </button>
+        </div>
       </form>
     </aside>
 
     <main class="room" id="room">
       <div class="empty" id="room-empty">
         <div class="empty-art" aria-hidden="true">💬</div>
-        <p>대화방을 고르거나 <b>새 요청</b>을 올리세요.</p>
+        <p>왼쪽에서 대화를 고르거나 아래 칸에 바로 말해 보세요.</p>
       </div>
       <div class="room-inner" id="room-inner" hidden>
         <header class="room-head">
@@ -125,25 +129,9 @@
     </main>
   </div>
 
-  <!-- 새 요청 -->
-  <dialog id="new-dialog">
-    <form id="new-form" method="dialog" class="card sheet">
-      <div class="sheet-grip" aria-hidden="true"></div>
-      <h2>새 요청</h2>
-      <label>하고 싶은 일 <input id="n-title" required placeholder="예: 다음 주 토요일 부산 1박 2일 여행 준비"></label>
-      <label>기한 <input id="n-due" placeholder="예: 이번 주 금요일까지"></label>
-      <label>조건 <textarea id="n-cond" rows="3" placeholder="예산, 원하는 시간대, 꼭 피할 것 등"></textarea></label>
-      <label>승인 없이 해도 되는 것 <input id="n-free" placeholder="예: 검색, 후보 정리"></label>
-      <p class="hint">결제·전화·발송·예약 확정은 항상 승인을 받고 진행합니다. 비밀번호·카드번호·계좌번호는 쓰지 마세요.</p>
-      <p id="new-error" class="error" hidden></p>
-      <div class="row">
-        <button type="button" id="new-cancel" class="ghost big">취소</button>
-        <button type="submit" class="primary big" value="ok">올리기</button>
-      </div>
-    </form>
-  </dialog>
 
   <div id="toast" class="toast" role="status" hidden></div>
+  <script src="chars.js"></script>
   <script src="app.js"></script>
 </body>
 </html>

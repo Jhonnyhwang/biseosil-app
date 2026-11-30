@@ -275,11 +275,10 @@ dialog::backdrop { background: rgba(10, 10, 20, .5); backdrop-filter: blur(2px);
 /* ---------- 메인: 스크롤 영역 + 아래 빠른 요청 ---------- */
 .rooms-scroll { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
 .quick {
-  display: flex; gap: 8px; align-items: flex-end; padding: 10px 12px calc(10px + env(safe-area-inset-bottom));
+  display: grid; gap: 8px; padding: 10px 12px calc(10px + env(safe-area-inset-bottom));
   border-top: 1px solid var(--line); background: color-mix(in srgb, var(--panel) 92%, transparent);
   backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px);
 }
-.quick .icon-btn { width: 46px; height: 46px; border-radius: 50%; }
 .quick textarea { min-height: 46px; max-height: 140px; border-radius: 23px; padding: 11px 16px; background: var(--sunken); border-color: transparent; }
 
 /* ---------- 비서들 무대 ---------- */
@@ -373,5 +372,22 @@ dialog::backdrop { background: rgba(10, 10, 20, .5); backdrop-filter: blur(2px);
 @keyframes pop { 0%, 100% { transform: scale(1); } 50% { transform: scale(1.15); } }
 @keyframes zz { 0% { opacity: 0; transform: translate(0, 4px); } 40% { opacity: 1; } 100% { opacity: 0; transform: translate(6px, -10px); } }
 @keyframes twinkle { 0%, 100% { opacity: .25; transform: scale(.8); } 50% { opacity: .9; transform: scale(1.2); } }
+
+
+.quick-row { display: flex; gap: 8px; align-items: flex-end; }
+.route { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.route-label { flex: none; font-size: 12px; font-weight: 700; color: var(--muted); }
+.route-chips { display: flex; gap: 6px; overflow-x: auto; scrollbar-width: none; min-width: 0; padding: 2px 0; }
+.route-chips::-webkit-scrollbar { display: none; }
+.route-chip {
+  flex: none; display: inline-flex; align-items: center; gap: 5px; padding: 6px 12px; border-radius: 999px;
+  font-size: 13.5px; font-weight: 600; background: var(--sunken); color: var(--text); border: 1.5px solid transparent;
+}
+.route-chip.new { color: var(--muted); border-style: dashed; border-color: var(--line); background: transparent; }
+.route-chip.on { background: var(--accent-soft); border: 1.5px solid var(--accent); color: var(--accent); }
+.route-chip em { font-style: normal; font-size: 11px; font-weight: 700; padding: 1px 6px; border-radius: 999px; background: var(--accent); color: #fff; }
+.route-chip:not(.on) em { background: var(--line); color: var(--muted); }
+.av-space { background: var(--accent-soft); font-size: 22px; }
+.filters { margin-top: 2px; }
 
 @media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } }
