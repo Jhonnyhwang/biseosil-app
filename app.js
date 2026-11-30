@@ -168,6 +168,7 @@ function logout(message, keepAuth = false) {
   history.replaceState(null, '', location.pathname + location.search);
 }
 function showApp() {
+  $('#today').textContent = new Date().toLocaleDateString('ko-KR', { month: 'long', day: 'numeric', weekday: 'long' });
   $('#login').hidden = true;
   $('#app').hidden = false;
   loadRooms().then(routeFromHash);
@@ -192,24 +193,49 @@ async function loadRooms() {
     if (err instanceof ApiError && err.status === 401) handleError(err);
   }
 }
+function assigneeOf(issue) {
+  const names = labelNames(issue);
+  return AGENTS.find((a) => names.includes(a) && a !== '클로드') || (names.includes('클로드') ? '클로드' : null);
+}
+function avatar(who, small) {
+  const known = AGENTS.includes(who);
+  const text = known ? who[0] : who === '요청' ? '요' : (who || '?').slice(0, 1).toUpperCase();
+  return el('span', { class: `avatar${small ? ' sm' : ''} ${known || who === '요청' ? 'av-' + who : ''}`, 'aria-hidden': 'true' }, text);
+}
+function splitTitle(title) {
+  const m = title.match(/^\s*\[(요청|지시)\]\s*(.*)$/);
+  return m ? { kind: m[1], text: m[2] || title } : { kind: '', text: title };
+}
 function renderRooms() {
   const list = $('#room-list');
   if (!state.issues.length) {
-    list.replaceChildren(el('li', { class: 'placeholder' }, state.issueState === 'open' ? '진행 중인 일이 없습니다.' : '끝난 일이 없습니다.'));
+    const open = state.issueState === 'open';
+    list.replaceChildren(el('li', { class: 'empty-state' },
+      el('div', { class: 'empty-art', 'aria-hidden': 'true' }, open ? '☕' : '🗂️'),
+      el('strong', {}, open ? (state.filter ? `${state.filter} 일이 없어요` : '지금은 할 일이 없어요') : '끝난 일이 아직 없어요'),
+      el('p', {}, open ? '부탁할 일이 생기면 새 요청을 올려 주세요.' : '일이 끝나면 여기에 모여요.'),
+      open ? el('button', { type: 'button', class: 'primary', onclick: openNew }, '첫 요청 올리기') : null));
     return;
   }
-  list.replaceChildren(...state.issues.map((i) => el('li', {},
-    el('button', {
-      type: 'button',
-      class: state.current && state.current.number === i.number ? 'active' : null,
-      onclick: () => { location.hash = '#/' + i.number; },
-    },
-    el('span', { class: 'r-top' },
-      el('span', { class: 'r-title' }, i.title),
-      el('time', { class: 'r-time', datetime: i.updated_at, title: fullTime(i.updated_at) }, timeText(i.updated_at))),
-    el('span', { class: 'r-meta' },
-      '#' + i.number, i.comments ? ` · 메시지 ${i.comments}` : null,
-      el('span', { class: 'labels' }, labelNames(i).map(labelChip)))))));
+  list.replaceChildren(...state.issues.map((i) => {
+    const t = splitTitle(i.title);
+    const who = assigneeOf(i) || (t.kind === '요청' ? '요청' : '');
+    const status = labelNames(i).filter((n) => STATUSES.includes(n));
+    return el('li', {},
+      el('button', {
+        type: 'button',
+        class: 'room-card' + (state.current && state.current.number === i.number ? ' active' : ''),
+        onclick: () => { location.hash = '#/' + i.number; },
+      },
+      avatar(who || '?'),
+      el('span', { class: 'r-body' },
+        el('span', { class: 'r-top' },
+          el('span', { class: 'r-title' }, t.text),
+          el('time', { class: 'r-time', datetime: i.updated_at, title: fullTime(i.updated_at) }, timeText(i.updated_at))),
+        el('span', { class: 'r-meta' },
+          `${t.kind ? t.kind + ' ' : ''}#${i.number}`, i.comments ? ` · 💬 ${i.comments}` : null,
+          el('span', { class: 'labels' }, status.map(labelChip))))));
+  }));
 }
 
 /* ---------- 대화방 ---------- */
@@ -256,13 +282,16 @@ function messageNode(item, first) {
   else bubble.textContent = item.body || '(내용 없음)';
   for (const a of bubble.querySelectorAll('a[href]')) { a.target = '_blank'; a.rel = 'noopener noreferrer'; }
   return el('article', { class: ['msg', whoClass, mine ? 'mine' : '', first ? 'first' : ''].join(' ').trim() },
-    el('div', { class: 'who' }, who, el('time', { datetime: item.created_at, title: fullTime(item.created_at) }, fullTime(item.created_at))),
+    mine ? null : avatar(who, true),
+    el('div', { class: 'who' }, mine ? null : who, el('time', { datetime: item.created_at, title: fullTime(item.created_at) }, fullTime(item.created_at))),
     bubble);
 }
 function renderRoom(issue, comments, jumpToEnd) {
-  $('#room-title').textContent = `#${issue.number} ${issue.title}`;
+  const t = splitTitle(issue.title);
+  $('#room-title').textContent = t.text;
+  $('#room-sub').textContent = `${t.kind ? t.kind + ' ' : ''}#${issue.number}${issue.state === 'closed' ? ' · 끝남' : ''}`;
   const names = labelNames(issue);
-  $('#room-labels').replaceChildren(...names.map(labelChip));
+  $('#room-labels').replaceChildren(...names.filter((n) => !STATUSES.includes(n)).map(labelChip));
   $('#room-link').href = issue.html_url;
 
   const status = $('#room-status');
@@ -273,7 +302,7 @@ function renderRoom(issue, comments, jumpToEnd) {
   status.value = current;
   status.disabled = issue.state === 'closed';
 
-  $('#btn-ok').hidden = !(names.includes('승인필요') && issue.state === 'open');
+  $('#approve-bar').hidden = !(names.includes('승인필요') && issue.state === 'open');
   $('#composer').hidden = issue.state === 'closed' && issue.locked;
 
   const box = $('#messages');
@@ -401,11 +430,14 @@ $('#room-status').addEventListener('change', (e) => {
 });
 
 const dlg = $('#new-dialog');
-$('#btn-new').addEventListener('click', () => {
+function openNew() {
   $('#new-form').reset();
   $('#new-error').hidden = true;
   dlg.showModal();
-});
+}
+$('#btn-new').addEventListener('click', openNew);
+// 시트 바깥(어두운 부분)을 누르면 닫기
+dlg.addEventListener('click', (e) => { if (e.target === dlg) dlg.close(); });
 $('#new-cancel').addEventListener('click', () => dlg.close());
 $('#new-form').addEventListener('submit', async (e) => {
   e.preventDefault();

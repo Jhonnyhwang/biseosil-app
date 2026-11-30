@@ -5,72 +5,107 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="referrer" content="no-referrer">
   <meta http-equiv="Content-Security-Policy" content="connect-src https://api.github.com; object-src 'none'; base-uri 'none'">
+  <meta name="theme-color" content="#f5f5fa" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#0e1014" media="(prefers-color-scheme: dark)">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="비서실">
+  <link rel="apple-touch-icon" href="icon-180.png">
+  <link rel="icon" href="icon-180.png">
+  <link rel="manifest" href="manifest.webmanifest">
   <title>비서실 대화방</title>
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
   <!-- 로그인 -->
   <section id="login" class="login" hidden>
-    <form id="login-form" class="card">
-      <h1>비서실 대화방</h1>
-      <p class="muted">업무 게시판 저장소의 이슈를 대화방처럼 보여 줍니다. 데이터는 GitHub 비공개 저장소에만 있고, 이 화면은 브라우저에서 GitHub API를 바로 부릅니다.</p>
-      <label>저장소 <input id="f-repo" required placeholder="owner/repo" value="Jhonnyhwang/noye-biseosil" autocomplete="off"></label>
-      <label>GitHub 토큰 <input id="f-token" type="password" required placeholder="github_pat_…" autocomplete="off"></label>
-      <p class="hint">Fine-grained 토큰을 이 저장소 하나에만, 권한은 <b>Issues: Read and write</b>만 주어 만드세요.</p>
-      <label class="check"><input id="f-remember" type="checkbox"> 이 기기에서 기억하기</label>
+    <form id="login-form" class="card login-card">
+      <div class="brand">
+        <img src="icon-180.png" alt="" width="56" height="56">
+        <div>
+          <h1>비서실 대화방</h1>
+          <p class="muted">클로드 · 뮤즈 · 피클과 일하는 곳</p>
+        </div>
+      </div>
+      <label>저장소 <input id="f-repo" required placeholder="owner/repo" value="Jhonnyhwang/noye-biseosil" autocomplete="off" autocapitalize="off" spellcheck="false"></label>
+      <label>GitHub 토큰 <input id="f-token" type="password" required placeholder="github_pat_…" autocomplete="off" autocapitalize="off" spellcheck="false"></label>
+      <p class="hint">Fine-grained 토큰을 이 저장소 하나에만, 권한은 <b>Issues: Read and write</b>만 주어 만드세요. 토큰은 이 기기와 GitHub 사이에서만 오갑니다.</p>
+      <label class="check"><input id="f-remember" type="checkbox" checked> 이 기기에서 기억하기</label>
       <p id="login-error" class="error" hidden></p>
-      <button type="submit" class="primary">들어가기</button>
+      <button type="submit" class="primary big">들어가기</button>
     </form>
   </section>
 
   <!-- 본 화면 -->
   <div id="app" class="app" hidden>
     <aside class="rooms">
-      <header class="bar">
-        <h1>비서실</h1>
-        <div class="bar-actions">
-          <button id="btn-new" class="primary small" type="button">새 요청</button>
-          <button id="btn-logout" class="ghost small" type="button" title="로그아웃">나가기</button>
+      <header class="list-head">
+        <div>
+          <p class="eyebrow" id="today"></p>
+          <h1>비서실</h1>
         </div>
+        <button id="btn-logout" class="icon-btn" type="button" aria-label="나가기" title="나가기">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 4h3a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-3M10 17l5-5-5-5M15 12H4"/></svg>
+        </button>
       </header>
       <nav class="filters" aria-label="담당 필터">
         <button type="button" data-filter="" class="chip on">전체</button>
-        <button type="button" data-filter="클로드" class="chip">클로드</button>
-        <button type="button" data-filter="뮤즈" class="chip">뮤즈</button>
-        <button type="button" data-filter="피클" class="chip">피클</button>
-        <button type="button" data-filter="승인필요" class="chip warn">승인필요</button>
+        <button type="button" data-filter="클로드" class="chip c-클로드"><i></i>클로드</button>
+        <button type="button" data-filter="뮤즈" class="chip c-뮤즈"><i></i>뮤즈</button>
+        <button type="button" data-filter="피클" class="chip c-피클"><i></i>피클</button>
+        <button type="button" data-filter="승인필요" class="chip c-승인필요"><i></i>승인필요</button>
       </nav>
-      <div class="state-toggle" role="tablist">
-        <button type="button" data-state="open" class="on">진행 중인 일</button>
+      <div class="segment" role="tablist">
+        <button type="button" data-state="open" class="on">진행 중</button>
         <button type="button" data-state="closed">끝난 일</button>
       </div>
       <ul id="room-list" class="room-list" aria-live="polite"></ul>
+      <button id="btn-new" class="fab" type="button">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
+        새 요청
+      </button>
     </aside>
 
     <main class="room" id="room">
       <div class="empty" id="room-empty">
-        <p>왼쪽에서 대화방을 고르거나 <b>새 요청</b>을 올리세요.</p>
+        <div class="empty-art" aria-hidden="true">💬</div>
+        <p>대화방을 고르거나 <b>새 요청</b>을 올리세요.</p>
       </div>
       <div class="room-inner" id="room-inner" hidden>
-        <header class="bar room-bar">
-          <button id="btn-back" class="ghost small back" type="button" aria-label="목록으로">‹</button>
+        <header class="room-head">
+          <button id="btn-back" class="icon-btn back" type="button" aria-label="목록으로">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg>
+          </button>
           <div class="room-title">
+            <p class="eyebrow" id="room-sub"></p>
             <h2 id="room-title"></h2>
-            <div id="room-labels" class="labels"></div>
           </div>
-          <select id="room-status" aria-label="상태">
-            <option value="대기">대기</option>
-            <option value="진행중">진행중</option>
-            <option value="승인필요">승인필요</option>
-            <option value="완료">완료</option>
-          </select>
-          <a id="room-link" class="ghost small" target="_blank" rel="noopener noreferrer">GitHub</a>
+          <a id="room-link" class="icon-btn" target="_blank" rel="noopener noreferrer" aria-label="GitHub에서 보기" title="GitHub에서 보기">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 4h6v6M20 4l-9 9M18 14v4a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4"/></svg>
+          </a>
         </header>
+        <div class="room-tools">
+          <div id="room-labels" class="labels"></div>
+          <label class="status-pick">상태
+            <select id="room-status" aria-label="상태">
+              <option value="대기">대기</option>
+              <option value="진행중">진행중</option>
+              <option value="승인필요">승인필요</option>
+              <option value="완료">완료</option>
+            </select>
+          </label>
+        </div>
         <div id="messages" class="messages"></div>
+        <div class="approve-bar" id="approve-bar" hidden>
+          <span>클로드가 승인을 기다리고 있어요</span>
+          <button id="btn-ok" type="button" class="approve">OK 승인</button>
+        </div>
         <form id="composer" class="composer">
-          <button id="btn-ok" type="button" class="approve" hidden title="댓글로 OK를 남깁니다">OK 승인</button>
-          <textarea id="msg" rows="1" placeholder="메시지" title="Ctrl+Enter로 보내기" required></textarea>
-          <button type="submit" class="primary">보내기</button>
+          <textarea id="msg" rows="1" placeholder="메시지 보내기" title="Ctrl+Enter로 보내기" required></textarea>
+          <button type="submit" class="send" aria-label="보내기">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5M5 12l7-7 7 7"/></svg>
+          </button>
         </form>
       </div>
     </main>
@@ -78,17 +113,18 @@
 
   <!-- 새 요청 -->
   <dialog id="new-dialog">
-    <form id="new-form" method="dialog" class="card">
+    <form id="new-form" method="dialog" class="card sheet">
+      <div class="sheet-grip" aria-hidden="true"></div>
       <h2>새 요청</h2>
       <label>하고 싶은 일 <input id="n-title" required placeholder="예: 다음 주 토요일 부산 1박 2일 여행 준비"></label>
       <label>기한 <input id="n-due" placeholder="예: 이번 주 금요일까지"></label>
-      <label>조건 <textarea id="n-cond" rows="3" placeholder="예상 예산, 원하는 시간대, 꼭 피할 것 등"></textarea></label>
+      <label>조건 <textarea id="n-cond" rows="3" placeholder="예산, 원하는 시간대, 꼭 피할 것 등"></textarea></label>
       <label>승인 없이 해도 되는 것 <input id="n-free" placeholder="예: 검색, 후보 정리"></label>
-      <p class="hint">결제·전화·발송·예약 확정은 항상 승인이 필요합니다. 비밀번호·카드번호·계좌번호 같은 정보는 쓰지 마세요.</p>
+      <p class="hint">결제·전화·발송·예약 확정은 항상 승인을 받고 진행합니다. 비밀번호·카드번호·계좌번호는 쓰지 마세요.</p>
       <p id="new-error" class="error" hidden></p>
       <div class="row">
-        <button type="button" id="new-cancel" class="ghost">취소</button>
-        <button type="submit" class="primary" value="ok">올리기</button>
+        <button type="button" id="new-cancel" class="ghost big">취소</button>
+        <button type="submit" class="primary big" value="ok">올리기</button>
       </div>
     </form>
   </dialog>
